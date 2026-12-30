@@ -6,11 +6,11 @@ android {
     namespace = "com.yesunggpt.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.yesunggpt.app"
+        applicationId = "com.yesunggpt.app.diagnostic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 1
+        versionName = "0.3.1-diagnostic"
         ndk {
             abiFilters += "arm64-v8a"
         }
