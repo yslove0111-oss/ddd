@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 class KakaoCommandListener : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val handled = ConcurrentHashMap.newKeySet<String>()
+    private val aiEngine by lazy { LocalAiEngine(this) }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName != "com.kakao.talk") return
@@ -30,6 +31,7 @@ class KakaoCommandListener : NotificationListenerService() {
 
         val dedupeKey = "${sbn.key}:${sbn.postTime}"
         if (!handled.add(dedupeKey)) return
+        if (handled.size > 200) handled.clear()
 
         val action = notification.actions
             ?.firstOrNull { it.remoteInputs?.isNotEmpty() == true } ?: return
@@ -37,7 +39,7 @@ class KakaoCommandListener : NotificationListenerService() {
 
         serviceScope.launch {
             try {
-                val answer = LocalAiEngine(this@KakaoCommandListener).answer(title, message)
+                val answer = aiEngine.answer(title, message)
                 val fillInIntent = Intent()
                 val results = Bundle().apply { putCharSequence(remoteInput.resultKey, answer) }
                 RemoteInput.addResultsToIntent(arrayOf(remoteInput), fillInIntent, results)
@@ -50,6 +52,9 @@ class KakaoCommandListener : NotificationListenerService() {
 
     override fun onDestroy() {
         serviceScope.cancel()
+        if (this::class.java.isInstance(this)) {
+            try { aiEngine.close() } catch (_: Exception) { }
+        }
         super.onDestroy()
     }
 }
