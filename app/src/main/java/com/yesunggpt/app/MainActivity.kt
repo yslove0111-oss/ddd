@@ -1,6 +1,7 @@
 package com.yesunggpt.app
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -9,10 +10,16 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private val pickModel = 4102
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -21,7 +28,7 @@ class MainActivity : Activity() {
             textSize = 28f
             setPadding(0, 0, 0, 16)
         }
-        status = TextView(this).apply { textSize = 16f }
+        status = TextView(this).apply { textSize = 15f }
         val permission = Button(this).apply {
             text = "1. 알림 접근 권한 설정"
             setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
@@ -31,10 +38,18 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/octet-stream"
+                    type = "*/*"
                 }
                 startActivityForResult(intent, pickModel)
             }
+        }
+        val aiTest = Button(this).apply {
+            text = "3. AI 단독 답변 테스트"
+            setOnClickListener { runAiTest() }
+        }
+        val refresh = Button(this).apply {
+            text = "4. 감지 기록 새로고침"
+            setOnClickListener { refreshStatus() }
         }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -43,9 +58,21 @@ class MainActivity : Activity() {
             addView(status)
             addView(permission)
             addView(model)
+            addView(aiTest)
+            addView(refresh)
         }
         setContentView(layout)
         refreshStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::status.isInitialized) refreshStatus()
+    }
+
+    override fun onDestroy() {
+        uiScope.cancel()
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -69,12 +96,32 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun refreshStatus() {
-        val path = ModelStore.path(this)
-        status.text = if (path != null && File(path).exists()) {
-            "로컬 모델 준비됨\n명령어가 포함된 카카오톡 알림에 자동 답장을 시도합니다."
-        } else {
-            "로컬 모델이 아직 없습니다.\n모델 파일을 가져오기 전에는 답장을 보내지 않습니다."
+    private fun runAiTest() {
+        status.text = "AI 테스트 중입니다. 첫 실행은 모델 초기화 때문에 시간이 걸릴 수 있습니다."
+        uiScope.launch(Dispatchers.IO) {
+            try {
+                val answer = LocalAiEngine(applicationContext).answer("테스트", "안녕! 너는 누구야?")
+                runOnUiThread {
+                    status.text = "AI 테스트 성공\n생성된 답변: $answer\n\n" + diagnosticText()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "AI 테스트 실패\n오류: ${e.javaClass.simpleName}: ${e.message}\n\n" + diagnosticText()
+                }
+            }
         }
+    }
+
+    private fun diagnosticText(): String {
+        val prefs = getSharedPreferences("yesung_gpt", MODE_PRIVATE)
+        val path = ModelStore.path(this)
+        val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        val component = ComponentName(this, KakaoCommandListener::class.java).flattenToString()
+        val permissionOn = enabled.split(':').any { it.equals(component, ignoreCase = true) }
+        return "모델 파일: ${if (path != null) "확인됨" else "없음/크기 부족"}\n알림 접근: ${if (permissionOn) "허용됨" else "허용 안 됨"}\n마지막 감지 기록: ${prefs.getString("last_event", "기록 없음")}"
+    }
+
+    private fun refreshStatus() {
+        status.text = diagnosticText()
     }
 }
