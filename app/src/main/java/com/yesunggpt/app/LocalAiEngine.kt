@@ -34,7 +34,7 @@ class LocalAiEngine(private val context: Context) {
             engine.createConversation(
                 ConversationConfig(systemInstruction = Contents.of(systemPrompt))
             ).use { conversation ->
-                conversation.sendMessage(prompt).text.trim().ifBlank {
+                conversation.sendMessage(prompt).toString().trim().ifBlank {
                     throw IllegalStateException("AI가 빈 답변을 생성했습니다.")
                 }
             }
