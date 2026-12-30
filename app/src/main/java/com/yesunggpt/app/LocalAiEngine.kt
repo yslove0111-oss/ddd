@@ -90,7 +90,8 @@ class LocalAiEngine(private val context: Context) {
             "libQnnHtp.so",
             "libQnnHtpV79Skel.so",
             "libQnnHtpV79Stub.so",
-            "libQnnSystem.so"
+            "libQnnSystem.so",
+            "libQnnHtpPrepare.so"
         )
         requiredLibraries.forEach { name ->
             val library = File(nativeDir, name)
