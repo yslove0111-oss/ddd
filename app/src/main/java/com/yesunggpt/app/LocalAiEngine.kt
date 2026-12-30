@@ -8,6 +8,8 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,10 +69,34 @@ class LocalAiEngine(private val context: Context) {
         return "${file.length()} bytes, header=$header"
     }
 
+    @OptIn(ExperimentalApi::class)
     private fun getNpuEngine(modelPath: String): Engine {
         loadedEngine?.let { return it }
 
         val nativeDir = context.applicationInfo.nativeLibraryDir
+
+        // LiteRT-LM 0.20+ defaults these NPU-specific optimizations to the
+        // model metadata (or false when metadata is absent). The published
+        // Gemma 3 SM8750 NPU bundle needs the matching HTP execution paths.
+        ExperimentalFlags.enableNeonForNpuGreedySampling = true
+        ExperimentalFlags.useHwMaskingForNpu = true
+        ExperimentalFlags.useHwCacheUpdateForNpu = true
+        ExperimentalFlags.useHwPleForNpu = true
+        Log.i("YESUNG_GPT_AI", "NPU flags: NEON=true, HW_MASKING=true, HW_CACHE_UPDATE=true, HW_PLE=true")
+
+        val requiredLibraries = listOf(
+            "libGemmaModelConstraintProvider.so",
+            "libLiteRtDispatch_Qualcomm.so",
+            "libQnnHtp.so",
+            "libQnnHtpV79Skel.so",
+            "libQnnHtpV79Stub.so",
+            "libQnnSystem.so"
+        )
+        requiredLibraries.forEach { name ->
+            val library = File(nativeDir, name)
+            Log.i("YESUNG_GPT_AI", "NPU library $name: exists=${library.isFile}, size=${if (library.isFile) library.length() else 0}")
+        }
+
         try {
             // Match Google's Qualcomm Gemma 3 NPU Android sample runtime setup.
             Os.setenv("LD_LIBRARY_PATH", nativeDir, true)
@@ -99,8 +125,13 @@ class LocalAiEngine(private val context: Context) {
                 candidate.close()
             } catch (_: Throwable) {
             }
+            val causeDetails = generateSequence(error) { it.cause }
+                .take(8)
+                .joinToString(" <- ") {
+                    "${it.javaClass.simpleName}: ${it.message ?: "상세 메시지 없음"}"
+                }
             throw IllegalStateException(
-                "Qualcomm NPU 초기화 실패. 모델 파일 및 NPU 런타임을 확인해야 합니다. ${error.message}",
+                "Qualcomm NPU 초기화 실패. 상세 원인: $causeDetails",
                 error
             )
         }
