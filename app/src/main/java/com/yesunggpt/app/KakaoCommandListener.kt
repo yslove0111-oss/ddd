@@ -6,8 +6,17 @@ import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 class KakaoCommandListener : NotificationListenerService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val handled = ConcurrentHashMap.newKeySet<String>()
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName != "com.kakao.talk") return
         val notification = sbn.notification ?: return
@@ -16,15 +25,31 @@ class KakaoCommandListener : NotificationListenerService() {
         val body = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (!body.contains("/예성지피티")) return
 
-        // Deliberately do not send a placeholder or fabricated answer.
-        // The local model integration must be ready before this can reply.
-        val replyAction = notification.actions
-            ?.firstOrNull { action -> action.remoteInputs?.isNotEmpty() == true }
-        if (replyAction == null) return
+        val message = body.replace("/예성지피티", "").trim()
+        if (message.isBlank()) return
 
-        // The action is discovered here; actual send is gated on a validated local model.
-        // Conversation context is limited to notification content available to Android.
-        val context = "상대: $title\n메시지: $body"
-        if (!LocalAiEngine().isReady()) return
+        val dedupeKey = "${sbn.key}:${sbn.postTime}"
+        if (!handled.add(dedupeKey)) return
+
+        val action = notification.actions
+            ?.firstOrNull { it.remoteInputs?.isNotEmpty() == true } ?: return
+        val remoteInput = action.remoteInputs?.firstOrNull() ?: return
+
+        serviceScope.launch {
+            try {
+                val answer = LocalAiEngine(this@KakaoCommandListener).answer(title, message)
+                val fillInIntent = Intent()
+                val results = Bundle().apply { putCharSequence(remoteInput.resultKey, answer) }
+                RemoteInput.addResultsToIntent(arrayOf(remoteInput), fillInIntent, results)
+                action.actionIntent.send(this@KakaoCommandListener, 0, fillInIntent)
+            } catch (e: Exception) {
+                android.util.Log.e("YesungGPT", "자동 답장 실패: ${e.message}", e)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }
