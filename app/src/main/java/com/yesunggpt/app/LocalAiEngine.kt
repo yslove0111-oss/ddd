@@ -1,6 +1,7 @@
 package com.yesunggpt.app
 
 import android.content.Context
+import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -43,13 +44,43 @@ class LocalAiEngine(private val context: Context) {
 
     private fun getEngine(modelPath: String): Engine {
         loadedEngine?.let { return it }
-        val created = try {
-            Engine(EngineConfig(modelPath = modelPath, backend = Backend.GPU())).also { it.initialize() }
-        } catch (_: Throwable) {
-            Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU())).also { it.initialize() }
+
+        val attempts: List<Pair<String, () -> Backend>> = listOf(
+            "NPU" to { Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir) },
+            "GPU" to { Backend.GPU() },
+            "CPU" to { Backend.CPU() }
+        )
+        var lastError: Throwable? = null
+
+        for ((name, backendFactory) in attempts) {
+            var candidate: Engine? = null
+            try {
+                Log.i("YESUNG_GPT_AI", "모델 엔진 초기화 시도: $name")
+                candidate = Engine(
+                    EngineConfig(
+                        modelPath = modelPath,
+                        backend = backendFactory(),
+                        cacheDir = context.cacheDir.path
+                    )
+                )
+                candidate.initialize()
+                loadedEngine = candidate
+                Log.i("YESUNG_GPT_AI", "모델 엔진 초기화 성공: $name")
+                return candidate
+            } catch (error: Throwable) {
+                Log.e("YESUNG_GPT_AI", "$name 초기화 실패", error)
+                lastError = error
+                try {
+                    candidate?.close()
+                } catch (_: Throwable) {
+                }
+            }
         }
-        loadedEngine = created
-        return created
+
+        throw IllegalStateException(
+            "NPU/GPU/CPU 엔진 초기화가 모두 실패했습니다. 마지막 오류: ${lastError?.message}",
+            lastError
+        )
     }
 
     fun close() {
