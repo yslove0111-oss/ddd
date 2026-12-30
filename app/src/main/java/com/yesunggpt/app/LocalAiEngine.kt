@@ -1,6 +1,7 @@
 package com.yesunggpt.app
 
 import android.content.Context
+import android.system.Os
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
@@ -11,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
 
 class LocalAiEngine(private val context: Context) {
     private val mutex = Mutex()
@@ -20,6 +23,15 @@ class LocalAiEngine(private val context: Context) {
         withContext(Dispatchers.IO) {
             val modelPath = ModelStore.path(context)
                 ?: throw IllegalStateException("앱에서 로컬 AI 모델 파일을 먼저 가져와야 합니다.")
+
+            val modelFile = File(modelPath)
+            val modelInfo = inspectModel(modelFile)
+            Log.i("YESUNG_GPT_AI", "Model file: $modelInfo")
+
+            // This file is the SM8750 Qualcomm-NPU compiled package.
+            // It is not a CPU/GPU model, so retrying those backends only masks
+            // the actual NPU initialization error with another tensor error.
+            val engine = getNpuEngine(modelPath)
 
             val systemPrompt = """
                 너는 예성의 카카오톡 답장을 도와주는 한국어 AI 비서 '예성지피티'다.
@@ -31,7 +43,6 @@ class LocalAiEngine(private val context: Context) {
             """.trimIndent()
 
             val prompt = "카카오톡 상대: $sender\n상대가 보낸 메시지: $message\n\n이 메시지에 보낼 답장을 작성해."
-            val engine = getEngine(modelPath)
             engine.createConversation(
                 ConversationConfig(systemInstruction = Contents.of(systemPrompt))
             ).use { conversation ->
@@ -42,45 +53,57 @@ class LocalAiEngine(private val context: Context) {
         }
     }
 
-    private fun getEngine(modelPath: String): Engine {
+    private fun inspectModel(file: File): String {
+        if (!file.isFile) throw IllegalStateException("모델 파일이 없습니다: ${file.absolutePath}")
+        if (!file.canRead()) throw IllegalStateException("모델 파일을 읽을 수 없습니다.")
+        val magic = ByteArray(4)
+        val read = FileInputStream(file).use { it.read(magic) }
+        val header = if (read == 4) magic.toString(Charsets.US_ASCII) else "읽기 실패"
+        if (header != "RTLM") {
+            throw IllegalStateException(
+                "모델 파일 형식이 올바르지 않습니다. .litertlm 헤더는 RTLM이어야 하지만 실제 값은 '$header'입니다. 파일을 다시 가져와야 합니다."
+            )
+        }
+        return "${file.length()} bytes, header=$header"
+    }
+
+    private fun getNpuEngine(modelPath: String): Engine {
         loadedEngine?.let { return it }
 
-        val attempts: List<Pair<String, () -> Backend>> = listOf(
-            "NPU" to { Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir) },
-            "GPU" to { Backend.GPU() },
-            "CPU" to { Backend.CPU() }
-        )
-        var lastError: Throwable? = null
-
-        for ((name, backendFactory) in attempts) {
-            var candidate: Engine? = null
-            try {
-                Log.i("YESUNG_GPT_AI", "모델 엔진 초기화 시도: $name")
-                candidate = Engine(
-                    EngineConfig(
-                        modelPath = modelPath,
-                        backend = backendFactory(),
-                        cacheDir = context.cacheDir.path
-                    )
-                )
-                candidate.initialize()
-                loadedEngine = candidate
-                Log.i("YESUNG_GPT_AI", "모델 엔진 초기화 성공: $name")
-                return candidate
-            } catch (error: Throwable) {
-                Log.e("YESUNG_GPT_AI", "$name 초기화 실패", error)
-                lastError = error
-                try {
-                    candidate?.close()
-                } catch (_: Throwable) {
-                }
-            }
+        val nativeDir = context.applicationInfo.nativeLibraryDir
+        try {
+            // Match Google's Qualcomm Gemma 3 NPU Android sample runtime setup.
+            Os.setenv("LD_LIBRARY_PATH", nativeDir, true)
+            Os.setenv("ADSP_LIBRARY_PATH", nativeDir, true)
+            Log.i("YESUNG_GPT_AI", "NPU native library directory: $nativeDir")
+        } catch (error: Exception) {
+            Log.e("YESUNG_GPT_AI", "Failed to configure NPU runtime paths", error)
         }
 
-        throw IllegalStateException(
-            "NPU/GPU/CPU 엔진 초기화가 모두 실패했습니다. 마지막 오류: ${lastError?.message}",
-            lastError
+        Log.i("YESUNG_GPT_AI", "Initializing SM8750 model with Qualcomm NPU only")
+        val candidate = Engine(
+            EngineConfig(
+                modelPath = modelPath,
+                backend = Backend.NPU(nativeLibraryDir = nativeDir),
+                cacheDir = context.cacheDir.path
+            )
         )
+        try {
+            candidate.initialize()
+            loadedEngine = candidate
+            Log.i("YESUNG_GPT_AI", "Qualcomm NPU engine initialized")
+            return candidate
+        } catch (error: Throwable) {
+            Log.e("YESUNG_GPT_AI", "Qualcomm NPU initialization failed", error)
+            try {
+                candidate.close()
+            } catch (_: Throwable) {
+            }
+            throw IllegalStateException(
+                "Qualcomm NPU 초기화 실패. 모델 파일 및 NPU 런타임을 확인해야 합니다. ${error.message}",
+                error
+            )
+        }
     }
 
     fun close() {
