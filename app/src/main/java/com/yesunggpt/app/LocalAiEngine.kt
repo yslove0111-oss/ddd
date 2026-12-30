@@ -56,12 +56,12 @@ class LocalAiEngine(private val context: Context) {
     private fun inspectModel(file: File): String {
         if (!file.isFile) throw IllegalStateException("모델 파일이 없습니다: ${file.absolutePath}")
         if (!file.canRead()) throw IllegalStateException("모델 파일을 읽을 수 없습니다.")
-        val magic = ByteArray(4)
+        val magic = ByteArray(8)
         val read = FileInputStream(file).use { it.read(magic) }
-        val header = if (read == 4) magic.toString(Charsets.US_ASCII) else "읽기 실패"
-        if (header != "RTLM") {
+        val header = if (read == 8) magic.toString(Charsets.US_ASCII) else "읽기 실패"
+        if (header != "LITERTLM") {
             throw IllegalStateException(
-                "모델 파일 형식이 올바르지 않습니다. .litertlm 헤더는 RTLM이어야 하지만 실제 값은 '$header'입니다. 파일을 다시 가져와야 합니다."
+                "모델 파일 형식이 올바르지 않습니다. .litertlm 헤더는 LITERTLM이어야 하지만 실제 값은 '$header'입니다. 파일이 손상되었거나 다른 파일일 수 있습니다."
             )
         }
         return "${file.length()} bytes, header=$header"
