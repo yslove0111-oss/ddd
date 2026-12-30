@@ -10,21 +10,41 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download Qualcomm NPU runtime libraries for Snapdragon 8 Elite
+      - name: Download Qualcomm dispatch libraries
         run: |
           set -euo pipefail
           DEST="app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$DEST"
           BASE="https://raw.githubusercontent.com/google-ai-edge/litert-samples/main/samples/litert/qualcomm/gemma3/npu/app/src/main/jniLibs/arm64-v8a"
-          for LIB in \
-            libGemmaModelConstraintProvider.so \
-            libLiteRtDispatch_Qualcomm.so \
-            libQnnHtp.so \
-            libQnnHtpV79Skel.so \
-            libQnnHtpV79Stub.so \
-            libQnnSystem.so; do
+          for LIB in libGemmaModelConstraintProvider.so libLiteRtDispatch_Qualcomm.so; do
             curl -fL --retry 3 "$BASE/$LIB" -o "$DEST/$LIB"
           done
+      - name: Download matching Qualcomm QAIRT 2.44 runtime for SM8750
+        run: |
+          set -euo pipefail
+          QAIRT_VERSION="2.44.0.260225"
+          HEXAGON_VERSION="79"
+          DEST="app/src/main/jniLibs/arm64-v8a"
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          URL="https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/${QAIRT_VERSION}/v${QAIRT_VERSION}.zip"
+          curl -fL --retry 3 "$URL" -o "$TMP/qairt.zip"
+          unzip -q "$TMP/qairt.zip" \
+            "qairt/${QAIRT_VERSION}/lib/aarch64-android/libQnnHtp.so" \
+            "qairt/${QAIRT_VERSION}/lib/aarch64-android/libQnnSystem.so" \
+            "qairt/${QAIRT_VERSION}/lib/aarch64-android/libQnnHtpV${HEXAGON_VERSION}Stub.so" \
+            "qairt/${QAIRT_VERSION}/lib/aarch64-android/libQnnHtpPrepare.so" \
+            "qairt/${QAIRT_VERSION}/lib/hexagon-v${HEXAGON_VERSION}/unsigned/libQnnHtpV${HEXAGON_VERSION}Skel.so" \
+            -d "$TMP"
+          SRC="$TMP/qairt/$QAIRT_VERSION"
+          for LIB in libQnnHtp.so libQnnSystem.so libQnnHtpV${HEXAGON_VERSION}Stub.so libQnnHtpPrepare.so; do
+            test -s "$SRC/lib/aarch64-android/$LIB"
+            cp "$SRC/lib/aarch64-android/$LIB" "$DEST/$LIB"
+          done
+          test -s "$SRC/lib/hexagon-v${HEXAGON_VERSION}/unsigned/libQnnHtpV${HEXAGON_VERSION}Skel.so"
+          cp "$SRC/lib/hexagon-v${HEXAGON_VERSION}/unsigned/libQnnHtpV${HEXAGON_VERSION}Skel.so" "$DEST/"
+          echo "Bundled QAIRT $QAIRT_VERSION runtime:"
+          ls -lh "$DEST"/libQnn*.so
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
