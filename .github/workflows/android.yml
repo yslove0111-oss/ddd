@@ -10,6 +10,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Download Qualcomm NPU runtime libraries for Snapdragon 8 Elite
+        run: |
+          set -euo pipefail
+          DEST="app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$DEST"
+          BASE="https://raw.githubusercontent.com/google-ai-edge/litert-samples/main/samples/litert/qualcomm/gemma3/npu/app/src/main/jniLibs/arm64-v8a"
+          for LIB in \
+            libGemmaModelConstraintProvider.so \
+            libLiteRtDispatch_Qualcomm.so \
+            libQnnHtp.so \
+            libQnnHtpV79Skel.so \
+            libQnnHtpV79Stub.so \
+            libQnnSystem.so; do
+            curl -fL --retry 3 "$BASE/$LIB" -o "$DEST/$LIB"
+          done
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
