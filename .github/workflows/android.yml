@@ -18,7 +18,7 @@ jobs:
           BASE="https://raw.githubusercontent.com/google-ai-edge/litert-samples/main/samples/litert/qualcomm/gemma3/npu/app/src/main/jniLibs/arm64-v8a"
           # Qualcomm dispatch is supplied by the versioned Maven runtime.
           curl -fL --retry 3 "$BASE/libGemmaModelConstraintProvider.so" -o "$DEST/libGemmaModelConstraintProvider.so"
-      - name: Download matching Qualcomm QAIRT 2.44 runtime for SM8750
+      - name: Download matching Qualcomm QAIRT 2.51.1 runtime for SM8750
         run: |
           set -euo pipefail
           QAIRT_VERSION="2.51.1.261002"
