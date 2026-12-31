@@ -9,8 +9,8 @@ android {
         applicationId = "com.yesunggpt.app.diagnostic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.5-diagnostic"
+        versionCode = 6
+        versionName = "0.3.6-diagnostic"
         ndk {
             abiFilters += "arm64-v8a"
         }
