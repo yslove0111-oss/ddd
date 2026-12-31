@@ -9,8 +9,8 @@ android {
         applicationId = "com.yesunggpt.app.diagnostic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.3.6-diagnostic"
+        versionCode = 7
+        versionName = "0.3.7-recovery"
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -27,7 +27,6 @@ android {
 }
 dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
-    // Versioned Qualcomm dispatch ABI matching LiteRT 2.5.0.
     implementation("com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
