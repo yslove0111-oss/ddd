@@ -10,6 +10,9 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.LogSeverity
+import com.google.ai.edge.litertlm.ModelInfo
+import com.google.ai.edge.litertlm.Modality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,10 +32,10 @@ class LocalAiEngine(private val context: Context) {
             val modelFile = File(modelPath)
             val modelInfo = inspectModel(modelFile)
             Log.i("YESUNG_GPT_AI", "Model file: $modelInfo")
+            inspectModelMetadata(modelPath)
 
-            // This file is the SM8750 Qualcomm-NPU compiled package.
-            // It is not a CPU/GPU model, so retrying those backends only masks
-            // the actual NPU initialization error with another tensor error.
+            // Preserve the Qualcomm bundle's own executor metadata. Explicitly forcing
+            // handwritten NPU paths can override metadata and make engine warmup fail.
             val engine = getNpuEngine(modelPath)
 
             val systemPrompt = """
@@ -69,20 +72,44 @@ class LocalAiEngine(private val context: Context) {
         return "${file.length()} bytes, header=$header"
     }
 
+    private fun inspectModelMetadata(modelPath: String) {
+        try {
+            ModelInfo.from(modelPath).use { info ->
+                val backends = info.supportedBackends(Modality.TEXT)
+                val brand = info.npuBrand(Modality.TEXT)
+                val soc = info.socName(Modality.TEXT)
+                val maxContext = info.maxContextTokens()
+                val minRuntime = info.minRuntimeVersion()
+                Log.i(
+                    "YESUNG_GPT_AI",
+                    "Model metadata: type=${info.modelType}, backends=$backends, npuBrand=$brand, soc=$soc, maxContext=$maxContext, minRuntime=$minRuntime"
+                )
+                if (!backends.contains(com.google.ai.edge.litertlm.BackendType.NPU)) {
+                    Log.w("YESUNG_GPT_AI", "Model metadata does not list NPU as a supported text backend")
+                }
+                if (soc != null && soc != "SM8750") {
+                    Log.w("YESUNG_GPT_AI", "Model target SoC is $soc, device target expected SM8750")
+                }
+            }
+        } catch (error: Throwable) {
+            Log.e("YESUNG_GPT_AI", "Could not inspect LiteRT-LM model metadata", error)
+        }
+    }
+
     @OptIn(ExperimentalApi::class)
     private fun getNpuEngine(modelPath: String): Engine {
         loadedEngine?.let { return it }
 
         val nativeDir = context.applicationInfo.nativeLibraryDir
 
-        // LiteRT-LM 0.20+ defaults these NPU-specific optimizations to the
-        // model metadata (or false when metadata is absent). The published
-        // Gemma 3 SM8750 NPU bundle needs the matching HTP execution paths.
-        ExperimentalFlags.enableNeonForNpuGreedySampling = true
-        ExperimentalFlags.useHwMaskingForNpu = true
-        ExperimentalFlags.useHwCacheUpdateForNpu = true
-        ExperimentalFlags.useHwPleForNpu = true
-        Log.i("YESUNG_GPT_AI", "NPU flags: NEON=true, HW_MASKING=true, HW_CACHE_UPDATE=true, HW_PLE=true")
+        // null means: use the model's LlmNpuExecutorMetadata. Do not override
+        // these values; the precompiled SM8750 bundle carries its own NPU settings.
+        ExperimentalFlags.enableNeonForNpuGreedySampling = null
+        ExperimentalFlags.useHwMaskingForNpu = null
+        ExperimentalFlags.useHwCacheUpdateForNpu = null
+        ExperimentalFlags.useHwPleForNpu = null
+        Engine.setNativeMinLogSeverity(LogSeverity.VERBOSE)
+        Log.i("YESUNG_GPT_AI", "NPU executor flags: defer to model metadata (all null)")
 
         val requiredLibraries = listOf(
             "libGemmaModelConstraintProvider.so",
@@ -99,7 +126,6 @@ class LocalAiEngine(private val context: Context) {
         }
 
         try {
-            // Match Google's Qualcomm Gemma 3 NPU Android sample runtime setup.
             Os.setenv("LD_LIBRARY_PATH", nativeDir, true)
             Os.setenv("ADSP_LIBRARY_PATH", nativeDir, true)
             Log.i("YESUNG_GPT_AI", "NPU native library directory: $nativeDir")
